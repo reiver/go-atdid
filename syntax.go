@@ -18,8 +18,17 @@ const (
 
 const plcLength = len(PrefixPLC) + 24
 
+// MaxHostnameLength is the longest a did:web's hostname may be — the same as a handle's.
+const MaxHostnameLength = 253
+
+// maxLabelLength is the longest one label of a hostname may be.
+const maxLabelLength = 63
+
+// localhostHost is the one host, other than a hostname, that ATProto allows in a did:web (for testing and development).
+const localhostHost = "localhost"
+
 // localhostPortPrefix is how a did:web for localhost gives a port ("%3A" is an encoded ":").
-const localhostPortPrefix = "localhost%3A"
+const localhostPortPrefix = localhostHost + "%3A"
 
 // IsValid returns whether 'did' has ATProto's DID syntax — with any DID method.
 //
@@ -93,7 +102,8 @@ func IsPLC(did string) bool {
 
 // IsWeb returns whether 'did' is a did:web that ATProto allows — a hostname only (ex: "did:web:example.com").
 //
-// ATProto does not allow paths. And it allows a port (ex: "did:web:localhost%3A8080") only for localhost.
+// The hostname has the same syntax as an ATProto handle (see [isHostname]).
+// ATProto does not allow paths. And it allows localhost (ex: "did:web:localhost"), with an optional port (ex: "did:web:localhost%3A8080"), only for testing and development.
 func IsWeb(did string) bool {
 	if !IsValid(did) {
 		return false
@@ -107,14 +117,73 @@ func IsWeb(did string) bool {
 	if port, found := strings.CutPrefix(msid, localhostPortPrefix); found {
 		return isPort(port)
 	}
+	if localhostHost == msid {
+		return true
+	}
 
-	for index := 0; index < len(msid); index++ {
-		var c byte = msid[index]
+	return isHostname(msid)
+}
+
+// isHostname returns whether 's' is a hostname that ATProto allows — the same syntax as an ATProto handle.
+//
+// That is: two or more labels (see [isHostnameLabel]) separated by "."; the last label — the top-level domain — begins with a letter;
+// and at most [MaxHostnameLength] characters in all.
+//
+// (Which top-level domains ATProto allows is a separate question; this only checks the syntax.)
+func isHostname(s string) bool {
+	if MaxHostnameLength < len(s) {
+		return false
+	}
+
+	var labels int
+	var begin int
+	var last string
+
+	for index := 0; index <= len(s); index++ {
+		if index < len(s) && '.' != s[index] {
+			continue
+		}
+
+		last = s[begin:index]
+		if !isHostnameLabel(last) {
+			return false
+		}
+		labels++
+		begin = index + 1
+	}
+
+	if labels < 2 {
+		return false
+	}
+
+	// The top-level domain must begin with a letter. (That is also what makes an IP address not a hostname.)
+	switch c := last[0]; {
+	case 'a' <= c && c <= 'z':
+	case 'A' <= c && c <= 'Z':
+	default:
+		return false
+	}
+
+	return true
+}
+
+// isHostnameLabel returns whether 'label' is one label of a hostname — 1 to [maxLabelLength] characters of [a-zA-Z0-9-], not beginning or ending with "-".
+func isHostnameLabel(label string) bool {
+	if "" == label || maxLabelLength < len(label) {
+		return false
+	}
+
+	if '-' == label[0] || '-' == label[len(label)-1] {
+		return false
+	}
+
+	for index := 0; index < len(label); index++ {
+		var c byte = label[index]
 		switch {
 		case 'a' <= c && c <= 'z':
 		case 'A' <= c && c <= 'Z':
 		case '0' <= c && c <= '9':
-		case '.' == c, '_' == c, '-' == c:
+		case '-' == c:
 		default:
 			return false
 		}

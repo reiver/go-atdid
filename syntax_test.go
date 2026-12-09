@@ -158,3 +158,63 @@ func TestValidate(t *testing.T) {
 		}
 	}
 }
+
+// TestIsWeb_hostname checks that a did:web's identifier is an actual hostname.
+//
+// ATProto gives a did:web the same hostname syntax as a handle: two or more labels separated by ".";
+// each label 1 to 63 characters of [a-zA-Z0-9-], not beginning or ending with "-"; the last label beginning with a letter;
+// and at most atdid.MaxHostnameLength characters in all.
+//
+// "localhost" (with an optional port) is the one exception.
+//
+// See: https://atproto.com/specs/did and https://atproto.com/specs/handle
+func TestIsWeb_hostname(t *testing.T) {
+	tests := []struct {
+		DID      string
+		Expected bool
+	}{
+		{DID: "did:web:example.com", Expected: true},
+		{DID: "did:web:mirror.example.com", Expected: true},
+		{DID: "did:web:xn--bcher-kva.example", Expected: true},
+		{DID: "did:web:a-b.example.com", Expected: true},
+		{DID: "did:web:1.example.com", Expected: true},
+		{DID: "did:web:" + strings.Repeat("a", 63) + ".com", Expected: true},
+		{DID: "did:web:localhost", Expected: true},
+		{DID: "did:web:localhost%3A2583", Expected: true},
+
+		{DID: "did:web:.", Expected: false},
+		{DID: "did:web:..", Expected: false},
+		{DID: "did:web:-", Expected: false},
+		{DID: "did:web:example.com.", Expected: false},                        // a trailing "."
+		{DID: "did:web:.example.com", Expected: false},                        // a leading "."
+		{DID: "did:web:exa..mple.com", Expected: false},                       // an empty label
+		{DID: "did:web:com", Expected: false},                                 // only one label
+		{DID: "did:web:a_b.example.com", Expected: false},                     // "_" is not allowed in a hostname
+		{DID: "did:web:-example.com", Expected: false},                        // a label begins with "-"
+		{DID: "did:web:example-.com", Expected: false},                        // a label ends with "-"
+		{DID: "did:web:255.255.255.255", Expected: false},                     // an IP address, not a hostname
+		{DID: "did:web:example.123", Expected: false},                         // the last label must begin with a letter
+		{DID: "did:web:" + strings.Repeat("a", 64) + ".com", Expected: false}, // a label is at most 63 characters
+	}
+
+	for _, test := range tests {
+		if actual := atdid.IsWeb(test.DID); test.Expected != actual {
+			t.Errorf("For %q, expected %t but actually got %t.", test.DID, test.Expected, actual)
+		}
+	}
+}
+
+func TestIsWeb_hostnameLength(t *testing.T) {
+	// 125 "a." labels (250 characters) then "com" — 253 characters in all, the longest a hostname may be.
+	var longest string = strings.Repeat("a.", 125) + "com"
+	if 253 != len(longest) {
+		t.Fatalf("Expected a 253-character hostname but actually built a %d-character one.", len(longest))
+	}
+
+	if !atdid.IsWeb("did:web:" + longest) {
+		t.Errorf("Expected a %d-character hostname to be valid, but it was not.", len(longest))
+	}
+	if atdid.IsWeb("did:web:" + longest + "m") {
+		t.Errorf("Expected a %d-character hostname to not be valid, but it was.", len(longest)+1)
+	}
+}
