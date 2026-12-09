@@ -7,8 +7,8 @@ require (
 	codeberg.org/reiver/go-field v0.0.0-20260509032856-5b4f754dc77e
 	github.com/reiver/go-did v0.0.0-20261124200036-550f9c350c34
 	github.com/reiver/go-didkey v0.0.0-20261124182344-f15cc0632a68
-	github.com/reiver/go-didplc v0.0.0
-	github.com/reiver/go-didweb v0.0.0
+	github.com/reiver/go-didplc v0.0.0-20261209195703-514c567ca528
+	github.com/reiver/go-didweb v0.0.0-20261209202413-6dad994bcad0
 )
 
 require (
