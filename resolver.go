@@ -41,10 +41,14 @@ type Resolver struct {
 //
 // A did:plc's document comes from the PLC directory ("<directory>/<did>"); a did:web's from "https://<host>/.well-known/did.json".
 //
-// It returns an error wrapping [ErrNotFound] if the DID positively does not exist — the PLC directory answered 404, or the did:web host answered with anything other than 2xx.
-// If the PLC directory answered 410 (the DID is tombstoned), the error wraps both [ErrTombstoned] and [ErrNotFound].
-// It returns an error wrapping [ErrResolutionFailed] if it could not tell (ex: a network error, a redirect, a 5xx from the PLC directory, or a document that is too large),
-// and one wrapping [ErrBadDocument] if the document is not a valid DID document for 'id' — its "id" must be 'id'.
+// It returns an error wrapping [ErrNotFound] if the DID positively does not exist — the PLC directory, or the did:web host, answered 404 or 410.
+// If the PLC directory answered 410, the DID is tombstoned, and the error wraps both [ErrTombstoned] and [ErrNotFound].
+// (A did:web has no tombstone, so a did:web host's 410 wraps only [ErrNotFound].)
+//
+// It returns an error wrapping [ErrResolutionFailed] if it could not tell — a network error, a redirect, any other error status (ex: a 429 or a 5xx), or a document that is too large.
+// A caller must not read that as the DID not existing.
+//
+// It returns an error wrapping [ErrBadDocument] if the document is not a valid DID document for 'id' — its "id" must be 'id'.
 //
 // Use 'ctx' for a timeout.
 func (receiver Resolver) Resolve(ctx context.Context, id string) (did.Document, error) {
@@ -98,8 +102,10 @@ func (receiver Resolver) Resolve(ctx context.Context, id string) (did.Document, 
 		return did.Document{}, erorr.Wrap(erorr.Errors{ErrTombstoned, ErrNotFound}, "PLC directory has tombstoned the DID", field.String("did", id))
 	case isPLC:
 		return did.Document{}, erorr.Wrap(ErrResolutionFailed, "PLC directory answered with an error", field.String("did", id), field.String("url", documentURL), field.Int("status", status))
-	default:
+	case http.StatusNotFound == status, http.StatusGone == status:
 		return did.Document{}, erorr.Wrap(ErrNotFound, "did:web host does not have the DID document", field.String("did", id), field.String("url", documentURL), field.Int("status", status))
+	default:
+		return did.Document{}, erorr.Wrap(ErrResolutionFailed, "did:web host answered with an error", field.String("did", id), field.String("url", documentURL), field.Int("status", status))
 	}
 
 	var maxSize int64 = receiver.MaxDocumentSize

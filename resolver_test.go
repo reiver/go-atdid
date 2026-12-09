@@ -116,7 +116,11 @@ func TestResolver_Resolve_errors(t *testing.T) {
 		{Name: "plc 410 is not found", DID: testDID, Transport: fakeTransport{Status: http.StatusGone}, Expected: atdid.ErrNotFound, Requests: 1},
 		{Name: "plc 500", DID: testDID, Transport: fakeTransport{Status: http.StatusInternalServerError}, Expected: atdid.ErrResolutionFailed, Requests: 1},
 		{Name: "web 404", DID: webDID, Transport: fakeTransport{Status: http.StatusNotFound}, Expected: atdid.ErrNotFound, Requests: 1},
-		{Name: "web 500", DID: webDID, Transport: fakeTransport{Status: http.StatusInternalServerError}, Expected: atdid.ErrNotFound, Requests: 1},
+		{Name: "web 410", DID: webDID, Transport: fakeTransport{Status: http.StatusGone}, Expected: atdid.ErrNotFound, Requests: 1},
+		{Name: "web 403", DID: webDID, Transport: fakeTransport{Status: http.StatusForbidden}, Expected: atdid.ErrResolutionFailed, Requests: 1},
+		{Name: "web 429", DID: webDID, Transport: fakeTransport{Status: http.StatusTooManyRequests}, Expected: atdid.ErrResolutionFailed, Requests: 1},
+		{Name: "web 500", DID: webDID, Transport: fakeTransport{Status: http.StatusInternalServerError}, Expected: atdid.ErrResolutionFailed, Requests: 1},
+		{Name: "web 503", DID: webDID, Transport: fakeTransport{Status: http.StatusServiceUnavailable}, Expected: atdid.ErrResolutionFailed, Requests: 1},
 
 		{Name: "plc redirect", DID: testDID, Transport: fakeTransport{Status: http.StatusFound, Header: http.Header{"Location": {"https://elsewhere.example.com/"}}}, Expected: atdid.ErrResolutionFailed, Requests: 1},
 		{Name: "web redirect", DID: webDID, Transport: fakeTransport{Status: http.StatusMovedPermanently, Header: http.Header{"Location": {"https://elsewhere.example.com/did.json"}}}, Expected: atdid.ErrResolutionFailed, Requests: 1},
@@ -193,5 +197,50 @@ func TestResolver_Resolve_notFoundIsNotTombstoned(t *testing.T) {
 
 	if _, err := resolver.Resolve(context.Background(), testDID); errors.Is(err, atdid.ErrTombstoned) {
 		t.Errorf("Did not expect a 404 to be an error wrapping %q, but it was: %v", atdid.ErrTombstoned, err)
+	}
+}
+
+// TestResolver_Resolve_webErrorIsNotNotFound checks that an error from a did:web host is not mistaken for the DID not existing.
+//
+// Only a 404 or a 410 says the DID is not there. Anything else — the host is down, is rate-limiting, is behind a broken proxy —
+// means resolution failed, and a caller must not treat it as the account being gone.
+func TestResolver_Resolve_webErrorIsNotNotFound(t *testing.T) {
+	const webDID = "did:web:example.com"
+
+	for _, status := range []int{
+		http.StatusUnauthorized,
+		http.StatusForbidden,
+		http.StatusTooManyRequests,
+		http.StatusInternalServerError,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout,
+	} {
+		transport := &fakeTransport{Status: status}
+		var resolver atdid.Resolver = atdid.Resolver{HTTPClient: &http.Client{Transport: transport}}
+
+		_, err := resolver.Resolve(context.Background(), webDID)
+		if !errors.Is(err, atdid.ErrResolutionFailed) {
+			t.Errorf("For HTTP status %d, expected an error wrapping %q but actually got: %v", status, atdid.ErrResolutionFailed, err)
+		}
+		if errors.Is(err, atdid.ErrNotFound) {
+			t.Errorf("For HTTP status %d, did not expect an error wrapping %q, but it was: %v", status, atdid.ErrNotFound, err)
+		}
+	}
+}
+
+// TestResolver_Resolve_webGoneIsNotTombstoned checks that a 410 from a did:web host is not reported as a tombstone.
+//
+// Only the PLC directory tombstones a DID; a did:web host has no such mechanism, so its 410 means only that the document is not there.
+func TestResolver_Resolve_webGoneIsNotTombstoned(t *testing.T) {
+	transport := &fakeTransport{Status: http.StatusGone}
+	var resolver atdid.Resolver = atdid.Resolver{HTTPClient: &http.Client{Transport: transport}}
+
+	_, err := resolver.Resolve(context.Background(), "did:web:example.com")
+	if !errors.Is(err, atdid.ErrNotFound) {
+		t.Errorf("Expected an error wrapping %q but actually got: %v", atdid.ErrNotFound, err)
+	}
+	if errors.Is(err, atdid.ErrTombstoned) {
+		t.Errorf("Did not expect a did:web 410 to be an error wrapping %q, but it was: %v", atdid.ErrTombstoned, err)
 	}
 }
