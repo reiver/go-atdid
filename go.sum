@@ -12,6 +12,10 @@ github.com/reiver/go-did v0.0.0-20261124200036-550f9c350c34 h1:5by45an0Rs7gCMlYm
 github.com/reiver/go-did v0.0.0-20261124200036-550f9c350c34/go.mod h1:KFATSk6sN1Zj7g1RLJTRPNCrfS0cspGSJtOiWHYc2po=
 github.com/reiver/go-didkey v0.0.0-20261124182344-f15cc0632a68 h1:cHX9Dg/S+Db6DfRA3u9k3fPBA+qoHzgi5+Yqv33gZho=
 github.com/reiver/go-didkey v0.0.0-20261124182344-f15cc0632a68/go.mod h1:USMqVS776jE96hVhOpSgrEsMTUeN36MQzqZgs6v4Wyw=
+github.com/reiver/go-didplc v0.0.0-20261209195703-514c567ca528 h1:9Al4GSIF2fzIey9JedL6k7fYpUaoGdpvMXFQyPg4GDU=
+github.com/reiver/go-didplc v0.0.0-20261209195703-514c567ca528/go.mod h1:OYxFaqqT+nuF/A6Xg73hxBhsLzlh5yQXvRBERaUUfYo=
+github.com/reiver/go-didweb v0.0.0-20261209202413-6dad994bcad0 h1:0Wl3uq0pGnEIibhf/gcasH+QdkcbtRXB+OlJScPRhhE=
+github.com/reiver/go-didweb v0.0.0-20261209202413-6dad994bcad0/go.mod h1:lbyfVkS/NV9A5jgP6gJDPR9UHh0hsxKadUhE0+CMyyM=
 github.com/reiver/go-erorr v0.0.0-20240801233437-8cbde6d1fa3f h1:D1QSxKHm8U73XhjsW3SFLkT0zT5pKJi+1KGboMhY1Rk=
 github.com/reiver/go-erorr v0.0.0-20240801233437-8cbde6d1fa3f/go.mod h1:F0HbBf+Ak2ZlE8YkDW4Y+KxaUmT0KaaIJK6CXY3cJxE=
 github.com/reiver/go-rfc2234 v0.0.0-20240824134608-874192441e79 h1:DRNqoxS6b5TLHKjX5hE6PSL2b0GqlMiw5Vh4ct7oIYs=
