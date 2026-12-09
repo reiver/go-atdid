@@ -290,3 +290,104 @@ func TestHandle(t *testing.T) {
 		}
 	}
 }
+
+// verificationMethodWithController is like verificationMethod, but with an explicit "controller".
+func verificationMethodWithController(id string, typ string, controller string, multibase string) string {
+	return fmt.Sprintf(`{"id":%q,"type":%q,"controller":%q,"publicKeyMultibase":%q}`, id, typ, controller, multibase)
+}
+
+// TestSigningKey_controller checks that a verification method's "controller" must be the DID document's own DID.
+//
+// ATProto requires it. Without the check, a DID document could point at a key it does not control.
+//
+// See: https://atproto.com/specs/did
+func TestSigningKey_controller(t *testing.T) {
+	var p256 didkey.PublicKey = newP256Key(t)
+
+	tests := []struct {
+		Name       string
+		Controller string
+		Expected   error
+	}{
+		{Name: "its own DID", Controller: testDID, Expected: nil},
+
+		{Name: "another did:plc", Controller: "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa", Expected: atdid.ErrBadKey},
+		{Name: "a did:web", Controller: "did:web:example.com", Expected: atdid.ErrBadKey},
+		{Name: "empty", Controller: "", Expected: atdid.ErrBadKey},
+	}
+
+	for _, test := range tests {
+		document := documentWith(t, verificationMethodWithController("#atproto", atdid.TypeMultikey, test.Controller, p256.Multikey()), "")
+
+		key, err := atdid.SigningKey(document)
+		if nil == test.Expected {
+			if nil != err {
+				t.Errorf("For %s, did not expect an error but actually got one: (%T) %s", test.Name, err, err)
+				continue
+			}
+			if !p256.Equal(key) {
+				t.Errorf("For %s, expected the key %s but actually got %s.", test.Name, p256, key)
+			}
+			continue
+		}
+		if !errors.Is(err, test.Expected) {
+			t.Errorf("For %s, expected an error wrapping %q but actually got: %v", test.Name, test.Expected, err)
+		}
+	}
+
+	// A verification method with no "controller" at all.
+	document := documentWith(t, fmt.Sprintf(`{"id":"#atproto","type":%q,"publicKeyMultibase":%q}`, atdid.TypeMultikey, p256.Multikey()), "")
+	if _, err := atdid.SigningKey(document); !errors.Is(err, atdid.ErrBadKey) {
+		t.Errorf("For a verification method with no \"controller\", expected an error wrapping %q but actually got: %v", atdid.ErrBadKey, err)
+	}
+}
+
+// TestKEMKey_controller checks the same for the "#atproto_kem" key.
+func TestKEMKey_controller(t *testing.T) {
+	var p256 didkey.PublicKey = newP256Key(t)
+
+	tests := []struct {
+		Name       string
+		Controller string
+		Expected   error
+	}{
+		{Name: "its own DID", Controller: testDID, Expected: nil},
+
+		{Name: "another did:plc", Controller: "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa", Expected: atdid.ErrBadKey},
+		{Name: "empty", Controller: "", Expected: atdid.ErrBadKey},
+	}
+
+	for _, test := range tests {
+		document := documentWith(t, verificationMethodWithController("#atproto_kem", atdid.TypeMultikey, test.Controller, p256.Multikey()), "")
+
+		key, err := atdid.KEMKey(document)
+		if nil == test.Expected {
+			if nil != err {
+				t.Errorf("For %s, did not expect an error but actually got one: (%T) %s", test.Name, err, err)
+				continue
+			}
+			if !p256.Equal(key) {
+				t.Errorf("For %s, expected the key %s but actually got %s.", test.Name, p256, key)
+			}
+			continue
+		}
+		if !errors.Is(err, test.Expected) {
+			t.Errorf("For %s, expected an error wrapping %q but actually got: %v", test.Name, test.Expected, err)
+		}
+	}
+}
+
+// TestSigningKey_controllerAbsoluteID checks the "controller" check does not break a verification method whose "id" is absolute.
+func TestSigningKey_controllerAbsoluteID(t *testing.T) {
+	var p256 didkey.PublicKey = newP256Key(t)
+
+	document := documentWith(t, verificationMethodWithController(testDID+"#atproto", atdid.TypeMultikey, testDID, p256.Multikey()), "")
+
+	key, err := atdid.SigningKey(document)
+	if nil != err {
+		t.Fatalf("Did not expect an error but actually got one: (%T) %s", err, err)
+	}
+	if !p256.Equal(key) {
+		t.Errorf("Expected the key %s but actually got %s.", p256, key)
+	}
+}

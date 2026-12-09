@@ -45,19 +45,19 @@ func Handle(document did.Document) (string, bool) {
 
 // SigningKey returns the account's signing key — the DID document's [IDSigningKey] verification method.
 //
-// It is P-256 or secp256k1.
+// It is P-256 or secp256k1. Its "controller" must be the DID document's own DID.
 func SigningKey(document did.Document) (didkey.PublicKey, error) {
 	method, found := document.VerificationMethodByID(IDSigningKey)
 	if !found {
 		return didkey.PublicKey{}, erorr.Wrap(ErrKeyNotFound, "DID document has no signing key", field.String("did", document.ID), field.String("id", IDSigningKey))
 	}
 
-	return verificationMethodKey(method)
+	return verificationMethodKey(document.ID, method)
 }
 
 // KEMKey returns the account's KEM key — the DID document's [IDKEMKey] verification method — used to agree on the shared secret that MACs space responses.
 //
-// It must be P-256.
+// It must be P-256. Its "controller" must be the DID document's own DID.
 func KEMKey(document did.Document) (didkey.PublicKey, error) {
 	method, found := document.VerificationMethodByID(IDKEMKey)
 	if !found {
@@ -68,7 +68,7 @@ func KEMKey(document did.Document) (didkey.PublicKey, error) {
 		return didkey.PublicKey{}, erorr.Wrap(ErrBadKey, "KEM key must be P-256", field.String("did", document.ID), field.String("type", method.Type))
 	}
 
-	key, err := verificationMethodKey(method)
+	key, err := verificationMethodKey(document.ID, method)
 	if nil != err {
 		return didkey.PublicKey{}, err
 	}
@@ -106,7 +106,14 @@ func PDSEndpoint(document did.Document) (string, error) {
 	return endpoint, nil
 }
 
-func verificationMethodKey(method did.VerificationMethod) (didkey.PublicKey, error) {
+// verificationMethodKey returns the public key of 'method', a verification method of the DID document whose DID is 'documentID'.
+//
+// The method's "controller" must be 'documentID': ATProto only uses a key the DID document's own DID controls.
+func verificationMethodKey(documentID string, method did.VerificationMethod) (didkey.PublicKey, error) {
+	if documentID != method.Controller {
+		return didkey.PublicKey{}, erorr.Wrap(ErrBadKey, "verification method is not controlled by the DID document's own DID", field.String("did", documentID), field.String("id", method.ID), field.String("controller", method.Controller))
+	}
+
 	if "" == method.PublicKeyMultibase {
 		return didkey.PublicKey{}, erorr.Wrap(ErrBadKey, "verification method has no \"publicKeyMultibase\"", field.String("id", method.ID))
 	}

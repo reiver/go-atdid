@@ -23,7 +23,7 @@ From a DID document (see github.com/reiver/go-did), ATProto reads:
 	│ [Handle]      │ first "at://" alsoKnownAs │ the account's handle (claimed — check it too)       │
 	└───────────────┴───────────────────────────┴─────────────────────────────────────────────────────┘
 
-Keys are returned as github.com/reiver/go-didkey public keys.
+Keys are returned as github.com/reiver/go-didkey public keys. A key's "controller" must be the DID document's own DID.
 
 # Resolving
 
