@@ -81,7 +81,16 @@ func KEMKey(document did.Document) (didkey.PublicKey, error) {
 
 // PDSEndpoint returns the URL of the account's PDS — the DID document's [IDPDS] service.
 //
-// The service must be of type [ServiceTypePDS], and its endpoint must be an http:// or https:// URL.
+// The service must be of type [ServiceTypePDS], and its endpoint must be an http:// or https:// URL with a host.
+//
+// ATProto says the endpoint "should contain only the URI scheme (http or https), hostname, and optional port number,
+// not any "userinfo", path prefix, or other components". So a userinfo, a query, or a fragment is an error:
+// none of them appear in DID documents in the wild, and all three are either meaningless or dangerous once the
+// endpoint is used as the base of an "/xrpc/..." URL.
+//
+// A path is allowed, though. ATProto says "should", not "must"; a PDS really can live behind a path prefix
+// (Bluesky's indigo says a PDS endpoint "may or may not include path segments"); and refusing one would
+// break an account that every other implementation accepts.
 func PDSEndpoint(document did.Document) (string, error) {
 	service, found := document.ServiceByID(IDPDS)
 	if !found {
@@ -99,8 +108,19 @@ func PDSEndpoint(document did.Document) (string, error) {
 	if !strings.HasPrefix(endpoint, "http://") && !strings.HasPrefix(endpoint, "https://") {
 		return "", erorr.Wrap(ErrBadService, "PDS service endpoint must be http:// or https://", field.String("did", document.ID), field.String("endpoint", endpoint))
 	}
-	if u, err := url.Parse(endpoint); nil != err || "" == u.Host {
+	u, err := url.Parse(endpoint)
+	if nil != err || "" == u.Host {
 		return "", erorr.Wrap(ErrBadService, "PDS service endpoint is not a valid URL", field.String("did", document.ID), field.String("endpoint", endpoint))
+	}
+	if nil != u.User {
+		return "", erorr.Wrap(ErrBadService, "PDS service endpoint must not have a userinfo (a user name or password)", field.String("did", document.ID), field.String("endpoint", endpoint))
+	}
+	if u.ForceQuery || "" != u.RawQuery {
+		return "", erorr.Wrap(ErrBadService, "PDS service endpoint must not have a query", field.String("did", document.ID), field.String("endpoint", endpoint))
+	}
+	// A bare trailing "#" parses to an empty Fragment, so the string is checked too.
+	if "" != u.Fragment || strings.Contains(endpoint, "#") {
+		return "", erorr.Wrap(ErrBadService, "PDS service endpoint must not have a fragment", field.String("did", document.ID), field.String("endpoint", endpoint))
 	}
 
 	return endpoint, nil

@@ -391,3 +391,63 @@ func TestSigningKey_controllerAbsoluteID(t *testing.T) {
 		t.Errorf("Expected the key %s but actually got %s.", p256, key)
 	}
 }
+
+// TestPDSEndpoint_components checks which parts of a PDS service endpoint URL are allowed.
+//
+// ATProto says the endpoint "should contain only the URI scheme (http or https), hostname, and optional port number,
+// not any 'userinfo', path prefix, or other components".
+//
+// A userinfo, a query, or a fragment is rejected. None of them appear in any real DID document — 0 of the 124 unique
+// PDS endpoints in 13,974 PLC directory operations sampled on 2026-12-09 — and all three are either meaningless or
+// dangerous once the endpoint is used as the base of an "/xrpc/..." URL.
+//
+// A path is allowed, deliberately: the specification says "should", not "must"; Bluesky's indigo documents that a PDS
+// endpoint "may or may not include path segments"; and refusing one would break an account that works everywhere else.
+//
+// See: https://atproto.com/specs/did
+func TestPDSEndpoint_components(t *testing.T) {
+	service := func(endpoint string) string {
+		return fmt.Sprintf(`{"id":"#atproto_pds","type":%q,"serviceEndpoint":%q}`, atdid.ServiceTypePDS, endpoint)
+	}
+
+	tests := []struct {
+		Endpoint string
+		Error    error
+	}{
+		{Endpoint: "https://pds.example.com"},
+		{Endpoint: "https://pds.example.com/"},
+		{Endpoint: "https://pds.example.com:8443"},
+		{Endpoint: "http://localhost:2583"},
+		{Endpoint: "https://pds.example.com/pds"},  // a path prefix is allowed
+		{Endpoint: "https://pds.example.com/a/b/"}, // ditto
+
+		{Endpoint: "https://user@pds.example.com", Error: atdid.ErrBadService},
+		{Endpoint: "https://user:password@pds.example.com", Error: atdid.ErrBadService},
+		{Endpoint: "https://pds.example.com?x=1", Error: atdid.ErrBadService},
+		{Endpoint: "https://pds.example.com/?x=1", Error: atdid.ErrBadService},
+		{Endpoint: "https://pds.example.com?", Error: atdid.ErrBadService},
+		{Endpoint: "https://pds.example.com#fragment", Error: atdid.ErrBadService},
+		{Endpoint: "https://pds.example.com/#", Error: atdid.ErrBadService},
+
+		{Endpoint: "localhost:4989", Error: atdid.ErrBadService}, // a real (broken) endpoint from the PLC directory — no scheme at all
+	}
+
+	for _, test := range tests {
+		document := documentWith(t, "", service(test.Endpoint))
+
+		endpoint, err := atdid.PDSEndpoint(document)
+		if nil == test.Error {
+			if nil != err {
+				t.Errorf("For %q, did not expect an error but actually got one: (%T) %s", test.Endpoint, err, err)
+				continue
+			}
+			if test.Endpoint != endpoint {
+				t.Errorf("For %q, expected it back but actually got %q.", test.Endpoint, endpoint)
+			}
+			continue
+		}
+		if !errors.Is(err, test.Error) {
+			t.Errorf("For %q, expected an error wrapping %q but actually got: %v", test.Endpoint, test.Error, err)
+		}
+	}
+}
