@@ -244,3 +244,55 @@ func TestResolver_Resolve_webGoneIsNotTombstoned(t *testing.T) {
 		t.Errorf("Did not expect a did:web 410 to be an error wrapping %q, but it was: %v", atdid.ErrTombstoned, err)
 	}
 }
+
+// TestResolver_Resolve_disallowedTLD checks that Resolve refuses a did:web whose top-level domain ATProto disallows,
+// and that it does so without making a request.
+//
+// The handle specification says a reserved top-level domain "must immediately fail any attempt at registration, resolution, etc."
+// Resolving one would also mean an HTTP request to an internal, mDNS, or Tor name.
+func TestResolver_Resolve_disallowedTLD(t *testing.T) {
+	for _, did := range []string{
+		"did:web:something.alt",
+		"did:web:blah.arpa",
+		"did:web:x.example",
+		"did:web:host.internal",
+		"did:web:handle.invalid",
+		"did:web:laptop.local",
+		"did:web:x.localhost",
+		"did:web:2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion",
+		"did:web:blah.ARPA",
+	} {
+		transport := &fakeTransport{Status: http.StatusOK, Body: minimalDocument(did)}
+		var resolver atdid.Resolver = atdid.Resolver{HTTPClient: &http.Client{Transport: transport}}
+
+		_, err := resolver.Resolve(context.Background(), did)
+
+		if !errors.Is(err, atdid.ErrDisallowedTLD) {
+			t.Errorf("For %q, expected an error wrapping %q but actually got: %v", did, atdid.ErrDisallowedTLD, err)
+		}
+		if !errors.Is(err, atdid.ErrBadDID) {
+			t.Errorf("For %q, expected an error wrapping %q but actually got: %v", did, atdid.ErrBadDID, err)
+		}
+		if 0 != len(transport.Requests) {
+			t.Errorf("For %q, expected no request to be made but actually got %d.", did, len(transport.Requests))
+		}
+	}
+}
+
+// TestResolver_Resolve_allowedTLD checks that the top-level domains ATProto does allow still resolve.
+func TestResolver_Resolve_allowedTLD(t *testing.T) {
+	for _, did := range []string{
+		"did:web:example.com",
+		"did:web:john.test",
+		"did:web:localhost",
+		"did:web:localhost%3A2583",
+		"did:web:arpa.example.com",
+	} {
+		transport := &fakeTransport{Status: http.StatusOK, Body: minimalDocument(did)}
+		var resolver atdid.Resolver = atdid.Resolver{HTTPClient: &http.Client{Transport: transport}}
+
+		if _, err := resolver.Resolve(context.Background(), did); nil != err {
+			t.Errorf("For %q, did not expect an error but actually got one: (%T) %s", did, err, err)
+		}
+	}
+}

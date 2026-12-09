@@ -50,10 +50,16 @@ type Resolver struct {
 //
 // It returns an error wrapping [ErrBadDocument] if the document is not a valid DID document for 'id' — its "id" must be 'id'.
 //
+// A did:web whose top-level domain ATProto does not allow (see [IsAllowedTLD]) is refused before any request is made,
+// with an error wrapping both [ErrDisallowedTLD] and [ErrBadDID].
+//
 // Use 'ctx' for a timeout.
 func (receiver Resolver) Resolve(ctx context.Context, id string) (did.Document, error) {
 	if err := Validate(id); nil != err {
 		return did.Document{}, err
+	}
+	if !IsAllowedTLD(id) {
+		return did.Document{}, erorr.Wrap(erorr.Errors{ErrDisallowedTLD, ErrBadDID}, "did:web uses a top-level domain ATProto does not allow", field.String("did", id))
 	}
 
 	var isPLC bool = strings.HasPrefix(id, PrefixPLC)
