@@ -55,6 +55,21 @@ type Resolver struct {
 //
 // Use 'ctx' for a timeout.
 func (receiver Resolver) Resolve(ctx context.Context, id string) (did.Document, error) {
+	// Normalize FIRST — before validating, before the top-level domain check, and before the URL is built.
+	//
+	// Before the top-level domain check because IDNA maps the fullwidth "\uFF21\uFF32\uFF30\uFF21" to "arpa":
+	// checking the top-level domain of what the caller wrote, rather than of what it means, is a check that can
+	// be walked around.
+	//
+	// Before the URL is built because the request would otherwise carry the caller's letter-case in the "Host"
+	// header and in the TLS SNI, where a server is free to be fussy about it.
+	//
+	// A DID that cannot be normalized is left exactly as it came in, so that Validate can say what is wrong
+	// with it — "did:key:…" must still be ErrUnsupportedMethod, not ErrBadDID.
+	if normalized, ok := Normalize(id); ok {
+		id = normalized
+	}
+
 	if err := Validate(id); nil != err {
 		return did.Document{}, err
 	}
@@ -134,9 +149,39 @@ func (receiver Resolver) Resolve(ctx context.Context, id string) (did.Document, 
 	if nil != err {
 		return did.Document{}, erorr.Wrap(ErrBadDocument, "bad DID document", field.String("did", id), field.Error("error", err))
 	}
-	if id != document.ID {
+	if !sameDID(id, document.ID) {
 		return did.Document{}, erorr.Wrap(ErrBadDocument, "DID document is for a different DID", field.String("did", id), field.String("document-id", document.ID))
 	}
 
+	// The document is returned byte-for-byte as the host served it — including its "id", which may well be
+	// written differently from 'id' even though it is the same DID. It is the host's document, not this
+	// package's, and a caller may need the bytes it was given.
 	return document, nil
+}
+
+// sameDID returns whether 'a' and 'b' are the same DID.
+//
+// They are compared as identifiers, not as bytes. The "did:" scheme is case-insensitive (RFC 3986 §3.1), and an
+// Internet domain name is case-insensitive and may be written either in Unicode or in punycode — so
+// "did:web:Example.COM", "DID:web:example.com" and "did:web:example.com" are all one DID, and
+// "did:web:B\u00dcCHER.com" and "did:web:xn--bcher-kva.com" are too.
+//
+// A DID that cannot be normalized is compared as bytes. There is nothing better to do with it, and a DID
+// document whose "id" cannot be parsed is a bad document whichever way it is compared.
+func sameDID(a string, b string) bool {
+	if a == b {
+		return true
+	}
+
+	normalizedA, ok := Normalize(a)
+	if !ok {
+		return false
+	}
+
+	normalizedB, ok := Normalize(b)
+	if !ok {
+		return false
+	}
+
+	return normalizedA == normalizedB
 }

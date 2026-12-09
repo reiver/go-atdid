@@ -140,7 +140,10 @@ func TestValidate(t *testing.T) {
 		{DID: "did:web:example.com%3A443", Expected: atdid.ErrBadDID},
 		{DID: "did:key:zQ3shunBKsXixLxKtC5qeSG9E4J5RkGN57im31pcTzbNQnm5w", Expected: atdid.ErrUnsupportedMethod},
 		{DID: "did:example:123456789abcdefghi", Expected: atdid.ErrUnsupportedMethod},
-		{DID: "DID:plc:ewvi7nxzyoun6zhxrhs64oiz", Expected: atdid.ErrBadDID},
+		// "DID:plc:…" used to be ErrBadDID here. It is now accepted — a URI scheme is case-insensitive
+		// (RFC 3986 §3.1). See TestValidate_schemeCaseInsensitive, and note that IsValid still rejects it
+		// so that the interop vectors keep passing unchanged.
+		{DID: "DID:plc:ewvi7nxzyoun6zhxrhs64oiz", Expected: nil},
 		{DID: "at://did:plc:ewvi7nxzyoun6zhxrhs64oiz", Expected: atdid.ErrBadDID},
 		{DID: "", Expected: atdid.ErrBadDID},
 	}
@@ -216,5 +219,54 @@ func TestIsWeb_hostnameLength(t *testing.T) {
 	}
 	if atdid.IsWeb("did:web:" + longest + "m") {
 		t.Errorf("Expected a %d-character hostname to not be valid, but it was.", len(longest)+1)
+	}
+}
+
+// TestValidate_schemeCaseInsensitive checks that Validate accepts a "did:" scheme in any letter-case.
+//
+// RFC 3986 §3.1: "Although schemes are case-insensitive, the canonical form is lowercase ... an implementation
+// should accept uppercase letters as equivalent to lowercase in scheme names."
+//
+// The DID method name is a different matter: DID Core's ABNF is method-char = %x61-7A / DIGIT, so the method
+// really is lower-case only, and "did:WEB:" and "did:PLC:" stay invalid.
+func TestValidate_schemeCaseInsensitive(t *testing.T) {
+	for _, did := range []string{
+		"DID:plc:ewvi7nxzyoun6zhxrhs64oiz",
+		"Did:plc:ewvi7nxzyoun6zhxrhs64oiz",
+		"dId:plc:ewvi7nxzyoun6zhxrhs64oiz",
+		"DID:web:example.com",
+		"DID:web:Example.COM",
+	} {
+		if err := atdid.Validate(did); nil != err {
+			t.Errorf("Expected %q to validate, but actually got an error: (%T) %s", did, err, err)
+		}
+	}
+
+	for _, did := range []string{
+		"did:PLC:ewvi7nxzyoun6zhxrhs64oiz",
+		"did:Plc:ewvi7nxzyoun6zhxrhs64oiz",
+		"did:WEB:example.com",
+		"DID:PLC:ewvi7nxzyoun6zhxrhs64oiz",
+	} {
+		if err := atdid.Validate(did); nil == err {
+			t.Errorf("Expected %q to NOT validate, because a DID method name is lower-case only, but it did.", did)
+		}
+	}
+}
+
+// TestIsValid_schemeStaysStrict pins IsValid to ATProto's syntax, which is NOT case-insensitive about "did:".
+//
+// "DID:method:val" is line 11 of testdata/did_syntax_invalid.txt. IsValid is the function the interop vectors
+// are run against, so it must keep rejecting it — even though RFC 3986 says a "DID:" scheme is the same scheme,
+// and even though [Validate] accepts it.
+func TestIsValid_schemeStaysStrict(t *testing.T) {
+	for _, did := range []string{
+		"DID:method:val",
+		"DID:plc:ewvi7nxzyoun6zhxrhs64oiz",
+		"DID:web:example.com",
+	} {
+		if atdid.IsValid(did) {
+			t.Errorf("Expected IsValid(%q) to be false, to match the interop vectors, but it was true.", did)
+		}
 	}
 }

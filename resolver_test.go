@@ -296,3 +296,135 @@ func TestResolver_Resolve_allowedTLD(t *testing.T) {
 		}
 	}
 }
+
+// TestResolver_Resolve_normalizes checks that Resolve compares the DID it was asked for with the DID document's "id"
+// as identifiers, rather than as bytes.
+//
+// The "did:" scheme is case-insensitive (RFC 3986 §3.1), and an Internet domain name is case-insensitive too, so
+// "did:web:Example.COM" and "did:web:example.com" are the same DID. Resolve normalizes both sides before comparing.
+//
+// It also normalizes before building the URL, so that the request does not carry the odd letter-case in the
+// "Host" header or in the TLS SNI.
+func TestResolver_Resolve_normalizes(t *testing.T) {
+	tests := []struct {
+		Name        string
+		DID         string
+		DocumentID  string
+		ExpectedURL string
+	}{
+		{
+			Name:        "uppercase hostname",
+			DID:         "did:web:Example.COM",
+			DocumentID:  "did:web:example.com",
+			ExpectedURL: "https://example.com/.well-known/did.json",
+		},
+		{
+			Name:        "uppercase scheme",
+			DID:         "DID:web:example.com",
+			DocumentID:  "did:web:example.com",
+			ExpectedURL: "https://example.com/.well-known/did.json",
+		},
+		{
+			Name:        "uppercase in the document, not in the request",
+			DID:         "did:web:example.com",
+			DocumentID:  "did:web:EXAMPLE.com",
+			ExpectedURL: "https://example.com/.well-known/did.json",
+		},
+		{
+			Name:        "non-ASCII hostname becomes punycode",
+			DID:         "did:web:BÜCHER.com",
+			DocumentID:  "did:web:xn--bcher-kva.com",
+			ExpectedURL: "https://xn--bcher-kva.com/.well-known/did.json",
+		},
+		{
+			Name:        "lowercase percent-encoded port separator",
+			DID:         "did:web:localhost%3a2583",
+			DocumentID:  "did:web:localhost%3A2583",
+			ExpectedURL: "http://localhost:2583/.well-known/did.json",
+		},
+		{
+			Name:        "uppercase scheme on a did:plc",
+			DID:         "DID:plc:EWVI7NXZYOUN6ZHXRHS64OIZ",
+			DocumentID:  testDID,
+			ExpectedURL: "https://plc.directory/" + testDID,
+		},
+	}
+
+	for _, test := range tests {
+		transport := &fakeTransport{Status: http.StatusOK, Body: minimalDocument(test.DocumentID)}
+		var resolver atdid.Resolver = atdid.Resolver{HTTPClient: &http.Client{Transport: transport}}
+
+		document, err := resolver.Resolve(context.Background(), test.DID)
+		if nil != err {
+			t.Errorf("For %s (%q), did not expect an error but actually got one: (%T) %s", test.Name, test.DID, err, err)
+			continue
+		}
+
+		// The document is the host's — Resolve returns it byte-for-byte as it was served.
+		if test.DocumentID != document.ID {
+			t.Errorf("For %s, expected the document's ID to be left alone as %q but actually got %q.", test.Name, test.DocumentID, document.ID)
+		}
+
+		if 1 != len(transport.Requests) {
+			t.Errorf("For %s, expected 1 request but actually got %d.", test.Name, len(transport.Requests))
+			continue
+		}
+		if actual := transport.Requests[0].URL.String(); test.ExpectedURL != actual {
+			t.Errorf("For %s, expected the URL %q but actually got %q.", test.Name, test.ExpectedURL, actual)
+		}
+	}
+}
+
+// TestResolver_Resolve_normalizedTLDCheck checks that the disallowed top-level domain list is applied to the
+// NORMALIZED DID.
+//
+// Without this, the list is trivially avoided: IDNA maps the fullwidth "ＡＲＰＡ" to "arpa", so a check made
+// before normalizing would see a top-level domain that is not on the list and let the request out.
+func TestResolver_Resolve_normalizedTLDCheck(t *testing.T) {
+	for _, did := range []string{
+		"did:web:blah.ＡＲＰＡ", // fullwidth "ARPA"
+		"did:web:blah.ARPA",
+		"DID:web:laptop.LOCAL",
+	} {
+		transport := &fakeTransport{Status: http.StatusOK, Body: minimalDocument(did)}
+		var resolver atdid.Resolver = atdid.Resolver{HTTPClient: &http.Client{Transport: transport}}
+
+		_, err := resolver.Resolve(context.Background(), did)
+
+		if !errors.Is(err, atdid.ErrDisallowedTLD) {
+			t.Errorf("For %q, expected an error wrapping %q but actually got: %v", did, atdid.ErrDisallowedTLD, err)
+		}
+		if 0 != len(transport.Requests) {
+			t.Errorf("For %q, expected no request to be made but actually got %d.", did, len(transport.Requests))
+		}
+	}
+}
+
+// TestResolver_Resolve_documentIDStillChecked checks that normalizing the comparison did not make it toothless.
+//
+// A document whose "id" is a DIFFERENT DID is still refused — including one that cannot be normalized at all,
+// where the comparison falls back to comparing the bytes.
+func TestResolver_Resolve_documentIDStillChecked(t *testing.T) {
+	tests := []struct {
+		Name       string
+		DID        string
+		DocumentID string
+	}{
+		{Name: "a different host", DID: "did:web:example.com", DocumentID: "did:web:evil.example.com"},
+		{Name: "a different did:plc", DID: testDID, DocumentID: "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"},
+		{Name: "a different method", DID: "did:web:example.com", DocumentID: "did:plc:ewvi7nxzyoun6zhxrhs64oiz"},
+		{Name: "an id that cannot be normalized", DID: "did:web:example.com", DocumentID: "did:key:" + secp256k1Multikey},
+		{Name: "an empty id", DID: "did:web:example.com", DocumentID: ""},
+	}
+
+	for _, test := range tests {
+		transport := &fakeTransport{Status: http.StatusOK, Body: minimalDocument(test.DocumentID)}
+		var resolver atdid.Resolver = atdid.Resolver{HTTPClient: &http.Client{Transport: transport}}
+
+		_, err := resolver.Resolve(context.Background(), test.DID)
+
+		if !errors.Is(err, atdid.ErrBadDocument) {
+			t.Errorf("For %s, expected an error wrapping %q but actually got: %v", test.Name, atdid.ErrBadDocument, err)
+		}
+	}
+}

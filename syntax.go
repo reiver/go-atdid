@@ -35,6 +35,15 @@ const localhostPortPrefix = localhostHost + "%3A"
 // That is: "did:", a method of lower-case letters, ":", then one or more of [a-zA-Z0-9._:%-], not ending in ":" or "%"; at most [MaxLength] characters.
 // (Percent-encoding is not checked.)
 //
+// The "did:" must be lower case. Note that this is ATProto's rule, and NOT how a URI scheme works:
+// RFC 3986 §3.1 says a scheme is case-insensitive, and that an implementation "should accept uppercase letters
+// as equivalent to lowercase in scheme names". But ATProto's own test vectors list "DID:method:val" as invalid
+// (testdata/did_syntax_invalid.txt), and IsValid is what those vectors are run against, so IsValid follows them.
+//
+// [Validate] does NOT follow them on this point — it accepts a "did:" scheme in any letter-case. So
+// IsValid("DID:plc:…") is false while Validate("DID:plc:…") is nil. That is deliberate: IsValid answers
+// "is this ATProto's syntax", and Validate answers "will this package work with this DID".
+//
 // See also [Validate], which also requires one of the DID methods ATProto allows.
 func IsValid(did string) bool {
 	if MaxLength < len(did) {
@@ -207,18 +216,31 @@ func isPort(s string) bool {
 }
 
 // Validate returns an error unless 'did' is a valid DID whose DID method ATProto allows — a did:plc (see [IsPLC]) or a did:web (see [IsWeb]).
+//
+// The "did:" scheme may be in any letter-case: "DID:plc:…" and "did:plc:…" are the same DID.
+// RFC 3986 §3.1 says a URI scheme is case-insensitive, and that an implementation "should accept uppercase
+// letters as equivalent to lowercase in scheme names".
+//
+// This is where Validate and [IsValid] part company — IsValid("DID:plc:…") is false, because ATProto's test
+// vectors say so, and IsValid is the function those vectors are run against. Validate is this package's own
+// gate, and no test vector covers it, so it can be correct about URIs instead.
+//
+// The DID METHOD name is a different matter, and is lower-case only: DID Core's ABNF is
+// method-char = %x61-7A / DIGIT. So "did:PLC:…" and "did:WEB:…" are not valid, in either function.
 func Validate(did string) error {
-	if !IsValid(did) {
+	var candidate string = lowerScheme(did)
+
+	if !IsValid(candidate) {
 		return erorr.Wrap(ErrBadDID, "bad DID syntax", field.String("did", did))
 	}
 
 	switch {
-	case strings.HasPrefix(did, PrefixPLC):
-		if !IsPLC(did) {
+	case strings.HasPrefix(candidate, PrefixPLC):
+		if !IsPLC(candidate) {
 			return erorr.Wrap(ErrBadDID, "bad did:plc — must be \"did:plc:\" then 24 characters of [a-z2-7]", field.String("did", did))
 		}
-	case strings.HasPrefix(did, PrefixWeb):
-		if !IsWeb(did) {
+	case strings.HasPrefix(candidate, PrefixWeb):
+		if !IsWeb(candidate) {
 			return erorr.Wrap(ErrBadDID, "bad did:web — must be a hostname only (a port only for localhost)", field.String("did", did))
 		}
 	default:
@@ -226,6 +248,32 @@ func Validate(did string) error {
 	}
 
 	return nil
+}
+
+// lowerScheme returns 'did' with its "did:" scheme in lower case.
+//
+// A URI scheme is case-insensitive (RFC 3986 §3.1), so "DID:", "Did:" and "did:" are the same scheme.
+// Only the scheme is touched — the DID method name and the method-specific identifier are left exactly as they are.
+//
+// It returns 'did' unchanged, and without allocating, when the scheme is already lower case, or when 'did' does
+// not begin with a "did:" scheme at all.
+func lowerScheme(did string) string {
+	const scheme string = "did:"
+
+	if len(did) < len(scheme) {
+		return did
+	}
+
+	var prefix string = did[:len(scheme)]
+
+	if scheme == prefix {
+		return did
+	}
+	if !strings.EqualFold(prefix, scheme) {
+		return did
+	}
+
+	return scheme + did[len(scheme):]
 }
 
 // webDocumentURL returns where a did:web's DID document is — "https://<host>/.well-known/did.json" (or "http://" for localhost).
