@@ -10,6 +10,9 @@ ATProto allows two DID methods:
 
 [Validate] checks a DID by these rules. [IsValid] checks only ATProto's general DID syntax (any DID method).
 
+[Normalize] puts a DID into its canonical form — but only use it on a DID that came from a person (a text field, a URL path).
+A DID that came from protocol data is rejected rather than normalized.
+
 # DID documents
 
 From a DID document (see github.com/reiver/go-did), ATProto reads:
